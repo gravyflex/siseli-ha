@@ -122,8 +122,7 @@ class TestModbusLive(unittest.TestCase):
              mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
             core.publish_powmr_live_block(4546, registers)
         grouped.assert_called_once_with({
-            "grid_active": True,
-            "on_battery": False,
+            "on_battery": True,
             "load_enabled": True,
             "charger_status": "Active",
             "charger_status_raw": 2,
@@ -151,6 +150,18 @@ class TestModbusLive(unittest.TestCase):
         self.assertEqual(state["load_current_a"], 1.99)
         self.assertTrue(state["overload_active"])
         self.assertEqual(state["overload_flag_raw"], 0x1)
+        self.assertEqual(state["grid_v"], 115.3)
+        self.assertTrue(state["grid_active"])
+
+    def test_main_block_reports_grid_absent_at_night_without_ac(self):
+        registers = [0] * 45
+        registers[1] = 0  # AC input measured 0.0 V
+        registers[12] = 217
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4501, registers)
+        state = grouped.call_args.args[0]
+        self.assertFalse(state["grid_active"])
 
     def test_main_block_derives_useful_pv_values(self):
         registers = [0] * 45

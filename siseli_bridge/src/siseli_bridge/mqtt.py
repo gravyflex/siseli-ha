@@ -35,9 +35,12 @@ LOCAL_LIVE_SENSOR_KEYS = {
     "maximum_total_charging_current_a", "output_set_voltage",
     "max_utility_charge_current_a", "return_to_mains_mode_voltage_v",
     "return_to_battery_mode_voltage_v",
+    # Derived from the measured 4502 AC input voltage, so it belongs to the
+    # live-telemetry availability group rather than the 4546 status group.
+    "grid_active",
 }
 TEMPERATURE_SENSOR_KEYS = {
-    "inverter_temperature_c", "charger_status", "grid_active", "on_battery",
+    "inverter_temperature_c", "charger_status", "on_battery",
     "load_enabled", "charger_status_raw", "status_flags_4553_raw",
     "status_flags_4554_raw",
     "strong_charging_voltage_v", "float_charging_voltage_v",

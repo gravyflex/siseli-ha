@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.8] - 2026-12-21
+
+### Fixed
+
+- `on_battery` was permanently off: it decoded 4554 bit 8 (0x0100), which this
+  firmware never sets. It now decodes 4554 bit 0, validated against 872 logged
+  companion frames in which that bit agreed with the inverter supplying the AC
+  bus (output voltage above AC input by more than 2 V) in 872/872 samples.
+- `grid_active` was derived from the same 4554 bit 0, so it tracked inverter
+  mode instead of AC input presence and read ON while on battery. It is now
+  derived from the measured 4502 AC input voltage (>= 50.0 V) in both the
+  count-45 main block and single-register 4502 reads, so it reports utility
+  presence independently of the mode flags.
+- `grid_active` moved to the live-telemetry availability group, since its state
+  now comes from the 4501 block rather than the 4546 status block.
+
 ## [2.6.7] - 2026-08-28
 
 ### Added

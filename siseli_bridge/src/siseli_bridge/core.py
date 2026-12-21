@@ -179,6 +179,8 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
         key, multiplier = individual_live_registers[address]
         value = values[0] * multiplier
         state_update = {key: int(value) if multiplier == 1.0 else value}
+        if key == "grid_v":
+            state_update["grid_active"] = values[0] >= 500
 
     # POW-HVM3.6M family: FC03, unit 5, 45 registers from 4501.
     # Register names/scales are corroborated by the PowMr Wi-Fi bridge protocol
@@ -227,6 +229,13 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             # has already decoded the low-byte-first word, so 0x0100 becomes 1.
             "overload_active": bool(values[15] & 0x0001),
             "status_code": values[29],
+            # AC input presence is a measured quantity on this inverter family.
+            # The 4554 "grid" masks (0x0001/0x0080) are not grid bits on this
+            # firmware: 0x0080 is never set and 0x0001 tracks inverter mode.
+            # 9678 samples over 7 days showed grid_v ~113-115 V whether the
+            # inverter was inverting or in utility bypass, so derive presence
+            # from the measured 4502 voltage instead.
+            "grid_active": values[1] >= 500,
             # Read-only mirrors of the inverter LCD P-program menu. The flags
             # use masks byte-swapped from the published raw-wire register map.
             "settings_flags_4535_raw": settings_flags,
@@ -273,10 +282,14 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
         flags_4553 = values[7]
         flags_4554 = values[8]
         state_update = {
-            # Community masks are written for the raw big-endian view. Swap
-            # those masks because values here are already low-byte-first words.
-            "grid_active": bool(flags_4554 & (0x0001 | 0x0080)),
-            "on_battery": bool(flags_4554 & 0x0100),
+            # 4554 bit0 is the inverter-mode flag on this firmware, not a grid
+            # flag: it matched "inverter supplying the AC bus" (out_v > grid_v
+            # + 2 V) in 872/872 logged 4546 frames, while the 0x0100 bit the
+            # community maps use for on_battery was never set once, which made
+            # the binary sensor permanently off. 4553 bit4 carries the same
+            # information. Community masks are written for the raw big-endian
+            # view, so 0x0100 becomes 0x0001 here (low-byte-first words).
+            "on_battery": bool(flags_4554 & 0x0001),
             "load_enabled": bool(flags_4553 & 0x0040),
             "charger_status": {0: "Off", 1: "Idle", 2: "Active"}.get(values[9], f"Code {values[9]} (variant)"),
             "charger_status_raw": values[9],
