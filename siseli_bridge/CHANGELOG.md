@@ -2,7 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.6.11] - 2026-12-21
+
+### Fixed
+
+- `c_grid_import_power_w` published sub-quantum residual blips while the
+  inverter was supplying the load. The value is an arithmetic residual
+  (`load + charge - PV - discharge`) and battery current is read in whole amps,
+  so discharge power is quantized to one battery-voltage step (about 26 W on a
+  24 V bank). Four integer operands cannot cancel more exactly than that, so
+  isolated 1-100 W samples appeared at random. Over six days of logged frames
+  the 54 inverter-mode residuals were all isolated single samples, reached at
+  most 103 W, and did not correlate with charge power.
+- Residuals below 1.5 battery-voltage steps are now reported as zero while the
+  inverter supplies the load (`out_v > grid_v + 2`). The threshold scales with
+  the measured bank voltage rather than being a fixed wattage, so a 48 V
+  installation is not compared against a 24 V floor. Bypass mode is never gated:
+  the utility then feeds the load directly, output tracks the AC input exactly,
+  and a small residual is a real small import (observed down to 1 W, persisting
+  for up to 17 consecutive polls).
+- `c_grid_import_power_w` is now omitted entirely on a shifted frame, for the
+  same reason the mode flags are. Home Assistant integrates this channel, so a
+  fabricated nonzero sample would book energy that never flowed.
 
 ## [2.6.10] - 2026-12-21
 

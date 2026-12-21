@@ -246,6 +246,70 @@ class TestModbusLive(unittest.TestCase):
         self.assertEqual(state["c_battery_discharge_power_w"], 0)
         self.assertEqual(state["c_grid_import_power_w"], 160)
 
+    @staticmethod
+    def _live_block(**overrides):
+        """A 4501 frame in inverter mode: output sits above the AC input."""
+        registers = [0] * 45
+        registers[1] = 1149   # 114.9 V AC input
+        registers[2] = 500    # 50.0 Hz
+        registers[9] = 1207   # 120.7 V output: inverter supplies the load
+        registers[10] = 500   # 50.0 Hz
+        registers[5] = 263    # 26.3 V battery
+        for index, value in overrides.items():
+            registers[int(index[1:])] = value
+        return registers
+
+    def _grid_state(self, registers):
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4501, registers)
+        return grouped.call_args.args[0]
+
+    def test_inverter_mode_suppresses_sub_quantum_residual(self):
+        """574 + 0 - 479 - 79 = 16 W on a 26.3 V bank. Discharge current is read
+        in whole amps, so the four integer operands can only cancel within one
+        battery-voltage step (26 W here); 16 W is that floor showing through."""
+        state = self._grid_state(
+            self._live_block(r4=479, r8=3, r12=574)
+        )
+        self.assertEqual(state["c_grid_import_power_w"], 0)
+
+    def test_inverter_mode_keeps_a_residual_above_the_quantum(self):
+        """Real charging from the AC input while the inverter supplies the load
+        is hundreds of watts; it must not be swallowed with the noise."""
+        state = self._grid_state(
+            self._live_block(r4=300, r7=20, r12=600)
+        )
+        self.assertEqual(state["c_grid_import_power_w"], 826)
+
+    def test_bypass_mode_keeps_a_small_import(self):
+        """When the utility feeds the load directly, output tracks the AC input
+        exactly and a small residual is a real small import, not noise."""
+        # 330 + 0 - 320 - 0 = 10 W: far below the 26 W inverter-mode quantum, so
+        # only the bypass check keeps it.
+        registers = self._live_block(r4=320, r8=0, r12=330)
+        registers[1] = 1142   # 114.2 V AC input
+        registers[9] = 1142   # 114.2 V output: bypassed
+        state = self._grid_state(registers)
+        self.assertEqual(state["c_grid_import_power_w"], 10)
+
+    def test_deadband_scales_with_battery_voltage(self):
+        """The quantum is one battery-voltage step, so a 48 V installation has a
+        wider floor than the 24 V bank. A fixed watt threshold would either miss
+        those blips or erase real 24 V imports."""
+        registers = self._live_block(r4=479, r8=1, r12=574)
+        registers[5] = 526    # 52.6 V bank
+        state = self._grid_state(registers)
+        self.assertEqual(state["c_grid_import_power_w"], 0)
+
+    def test_implausible_frame_does_not_apply_the_deadband(self):
+        """A shifted frame's fields are all wrong, so the residual is meaningless
+        in either direction; the guard must not read as a legitimate zero."""
+        registers = self._live_block(r4=100, r8=3, r12=9)
+        registers[2] = 1034   # 103.4 Hz: the shifted-frame signature
+        state = self._grid_state(registers)
+        self.assertNotIn("c_grid_import_power_w", state)
+
     def test_main_block_reports_zero_pv_derivatives_at_night(self):
         registers = [0] * 45
         registers[12] = 217

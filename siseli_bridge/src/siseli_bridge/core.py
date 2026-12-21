@@ -75,6 +75,20 @@ ENERGY_COUNTER_KEYS = (
     "c_grid_import_energy_kwh",
 )
 
+# The residual load + charge - PV - discharge cannot resolve to zero while the
+# inverter supplies the load. Battery current is read in whole amps from 4508/
+# 4509, so discharge power is quantized to one battery-voltage step (about
+# 26 W on a 24 V bank, about 52 W on a 48 V one); the four integer operands
+# can only cancel within that step. Over six days of logged frames, inverter-
+# mode residuals reached 103 W (p90 16 W) and did not correlate with charge
+# power, while bypassed frames carried genuine imports as small as 1 W.
+#
+# So the deadband applies only while the inverter supplies the load, where any
+# residual under one and a half battery-voltage steps is arithmetic noise
+# rather than evidence of JPS draw. Bypass mode is never gated: the utility is
+# then feeding the load directly and a small residual is a real small import.
+GRID_IMPORT_DEADBAND_STEPS = 1.5
+
 
 def load_cached_state(path: str = STATE_CACHE_FILE) -> None:
     """Restore LAST_STATE from disk. Called from __main__ after validate_config(),
@@ -212,8 +226,33 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             load_power + battery_charge_power - pv_power - battery_discharge_power,
             0.0,
         )
+        # Suppress sub-quantum residuals while the inverter supplies the load.
+        # In that mode the AC input only ever charges the battery, so a grid
+        # reading below one and a half battery-voltage steps is the rounding
+        # floor of four integer operands, not a small utility draw. Logged
+        # inverter-mode residuals are isolated single samples; genuine bypassed
+        # imports persist for several consecutive polls, so they are never at
+        # risk here. The comparison uses the measured output and AC-input
+        # voltages, which is also what distinguishes the two modes elsewhere.
+        grid_v = values[1] / 10.0
+        out_v = values[9] / 10.0
+        if (
+            plausible
+            and out_v > grid_v + 2.0
+            and grid_import_power < GRID_IMPORT_DEADBAND_STEPS * bat_voltage
+        ):
+            grid_import_power = 0.0
+        # A shifted frame's operands are all garbage, so their residual is not a
+        # reading in either direction. Omit it for the same reason the mode
+        # flags are omitted: Home Assistant integrates this channel, and a
+        # fabricated nonzero sample would book energy that never flowed.
+        grid_import_key = (
+            {"c_grid_import_power_w": int(round(grid_import_power))}
+            if plausible
+            else {}
+        )
         state_update = {
-            "grid_v": values[1] / 10.0,
+            "grid_v": grid_v,
             "grid_hz": values[2] / 10.0,
             "pv_v": pv_voltage,
             "pv_w": pv_power,
@@ -229,7 +268,7 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             "dischg_current": values[8],
             "c_battery_charge_power_w": int(round(battery_charge_power)),
             "c_battery_discharge_power_w": int(round(battery_discharge_power)),
-            "out_v": values[9] / 10.0,
+            "out_v": out_v,
             "out_hz": values[10] / 10.0,
             # This inverter reports apparent power at 4512 and active power at
             # 4513. Multiple natural-load samples confirmed the labels are
@@ -237,7 +276,7 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             "apparent_va": values[11],
             "load_w": load_power,
             "load_pct": values[13],
-            "c_grid_import_power_w": int(round(grid_import_power)),
+            **grid_import_key,
             "overload_flag_raw": values[15],
             # Published maps express the mask in wire-byte order. This bridge
             # has already decoded the low-byte-first word, so 0x0100 becomes 1.
