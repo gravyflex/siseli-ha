@@ -83,11 +83,16 @@ ENERGY_COUNTER_KEYS = (
 # mode residuals reached 103 W (p90 16 W) and did not correlate with charge
 # power, while bypassed frames carried genuine imports as small as 1 W.
 #
-# So the deadband applies only while the inverter supplies the load, where any
-# residual under one and a half battery-voltage steps is arithmetic noise
-# rather than evidence of JPS draw. Bypass mode is never gated: the utility is
-# then feeding the load directly and a small residual is a real small import.
-GRID_IMPORT_DEADBAND_STEPS = 1.5
+# So the deadband applies only while the inverter supplies the load, where the
+# measured noise ceiling was 103 W on a 26.3 V bank (3.9 steps) and every
+# residual was an isolated single sample. The constant is set one quantum above
+# that ceiling, covering a 48 V installation's wider floor as well. Inverter
+# mode can only import in order to charge, and observed grid charging there is
+# an order of magnitude larger, so the band never hides a real import. Bypass
+# mode is never gated: the utility then feeds the load directly, and a small
+# residual is a real small import (observed down to 1 W, persisting up to 17
+# consecutive polls).
+GRID_IMPORT_DEADBAND_STEPS = 4.0
 
 
 def load_cached_state(path: str = STATE_CACHE_FILE) -> None:

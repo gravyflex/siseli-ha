@@ -294,13 +294,32 @@ class TestModbusLive(unittest.TestCase):
         self.assertEqual(state["c_grid_import_power_w"], 10)
 
     def test_deadband_scales_with_battery_voltage(self):
-        """The quantum is one battery-voltage step, so a 48 V installation has a
-        wider floor than the 24 V bank. A fixed watt threshold would either miss
-        those blips or erase real 24 V imports."""
-        registers = self._live_block(r4=479, r8=1, r12=574)
-        registers[5] = 526    # 52.6 V bank
+        """The band is a multiple of the measured bank voltage, so a 48 V pack has
+        twice the 24 V floor. 160 W sits outside the 26.3 V band and inside the
+        52.6 V one, which a fixed watt threshold could not express."""
+        registers = self._live_block(r4=414, r8=0, r12=574)   # 160 W
+        registers[5] = 526    # 52.6 V bank: band is 210 W
         state = self._grid_state(registers)
         self.assertEqual(state["c_grid_import_power_w"], 0)
+
+        registers[5] = 263    # 26.3 V bank: band is 105 W, so 160 W survives
+        self.assertEqual(
+            self._grid_state(registers)["c_grid_import_power_w"], 160
+        )
+
+    def test_deadband_covers_the_measured_noise_ceiling(self):
+        """103 W was the highest residual in six days of frames on a 26.3 V bank,
+        i.e. 3.9 steps. The band must still hold it while a 24 V pack uses the
+        same constant."""
+        registers = self._live_block(r4=471, r8=0, r12=574)   # 103 W
+        state = self._grid_state(registers)
+        self.assertEqual(state["c_grid_import_power_w"], 0)
+
+    def test_deadband_keeps_real_grid_charging_in_inverter_mode(self):
+        """In inverter mode the AC input only ever feeds the charger, and that
+        draw is hundreds of watts — far outside the band."""
+        state = self._grid_state(self._live_block(r4=300, r7=20, r12=900))
+        self.assertEqual(state["c_grid_import_power_w"], 1126)
 
     def test_implausible_frame_does_not_apply_the_deadband(self):
         """A shifted frame's fields are all wrong, so the residual is meaningless

@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.6.12] - 2026-12-21
+
+### Fixed
+
+- The 2.6.11 band (1.5 battery-voltage steps, about 40 W on the 24 V bank) was
+  set from the p90 residual rather than the observed maximum. Three of the 54
+  logged inverter-mode residuals were higher (56, 60 and 103 W), so those would
+  still have showed. The constant is now 4 steps, covering the 103 W ceiling
+  with margin and also covering a 48 V bank's wider floor.
+
 ## [2.6.11] - 2026-12-21
 
 ### Fixed
@@ -14,13 +24,16 @@ All notable changes to this project will be documented in this file.
   isolated 1-100 W samples appeared at random. Over six days of logged frames
   the 54 inverter-mode residuals were all isolated single samples, reached at
   most 103 W, and did not correlate with charge power.
-- Residuals below 1.5 battery-voltage steps are now reported as zero while the
-  inverter supplies the load (`out_v > grid_v + 2`). The threshold scales with
-  the measured bank voltage rather than being a fixed wattage, so a 48 V
-  installation is not compared against a 24 V floor. Bypass mode is never gated:
-  the utility then feeds the load directly, output tracks the AC input exactly,
-  and a small residual is a real small import (observed down to 1 W, persisting
-  for up to 17 consecutive polls).
+- Residuals below 4 battery-voltage steps are now reported as zero while the
+  inverter supplies the load (`out_v > grid_v + 2`). That covers the measured
+  103 W ceiling (3.9 steps on a 26.3 V bank) with one step of margin. The
+  threshold scales with the measured bank voltage rather than being a fixed
+  wattage, so a 48 V installation is not compared against a 24 V floor, and a
+  fixed 100 W cut-off could not serve both. Inverter mode can only import to
+  charge, which is hundreds of watts, so the band does not hide a real import.
+  Bypass mode is never gated: the utility then feeds the load directly, output
+  tracks the AC input exactly, and a small residual is a real small import
+  (observed down to 1 W, persisting for up to 17 consecutive polls).
 - `c_grid_import_power_w` is now omitted entirely on a shifted frame, for the
   same reason the mode flags are. Home Assistant integrates this channel, so a
   fabricated nonzero sample would book energy that never flowed.
