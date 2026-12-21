@@ -166,19 +166,39 @@ class TestModbusLive(unittest.TestCase):
         self.assertTrue(state["grid_active"])
 
     def test_main_block_ignores_shifted_frame_for_mode_flags(self):
-        # Observed ~4x/week: the whole block shifts, so the 24 V bank reads 2.3 V
-        # while AC input reads 145 V and output reads 35.9 V.
+        # Observed ~1 in 4400 reads: the whole block shifts, so AC input reads
+        # 145.0 V at 103.4 Hz, output reads 35.9 V at 35.1 Hz and the 24 V bank
+        # reads 2.3 V. No mode flag may be derived from such a frame.
         registers = [0] * 45
         registers[1] = 1450
+        registers[2] = 1034
         registers[5] = 23
         registers[9] = 359
+        registers[10] = 351
         registers[12] = 9
         with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
              mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
             core.publish_powmr_live_block(4501, registers)
         state = grouped.call_args.args[0]
+        self.assertNotIn("grid_active", state)
+        self.assertNotIn("load_enabled", state)
+
+    def test_main_block_keeps_mode_flags_when_ac_input_is_absent(self):
+        # At night the inverter runs from the battery with no AC input, so the
+        # grid frequency legitimately reads 0 Hz. That must not be mistaken for
+        # a shifted frame.
+        registers = [0] * 45
+        registers[1] = 0
+        registers[2] = 0
+        registers[5] = 262
+        registers[9] = 1200
+        registers[10] = 500
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4501, registers)
+        state = grouped.call_args.args[0]
         self.assertFalse(state["grid_active"])
-        self.assertFalse(state["load_enabled"])
+        self.assertTrue(state["load_enabled"])
 
     def test_single_output_register_derives_load_enabled(self):
         with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \

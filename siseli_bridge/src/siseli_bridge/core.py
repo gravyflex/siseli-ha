@@ -195,11 +195,18 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
         bat_voltage = values[5] / 10.0
         battery_charge_power = bat_voltage * values[7] if values[7] > 0 else 0.0
         battery_discharge_power = bat_voltage * values[8] if values[8] > 0 else 0.0
-        # A few reads per week arrive with the whole block shifted: battery
-        # voltage reads 0-12 V on a 24 V bank while AC input reads 145-158 V.
-        # Across 30 days of recorded history every sub-90 V output sample was
-        # one of these, so mode flags derived from such a frame are noise.
-        plausible = 12.0 <= bat_voltage <= 32.0
+        # A few reads per week (~1 in 4400) arrive shifted, so every field is
+        # wrong: AC input reads 145 V at 103.4 Hz, output reads 35.9 V at
+        # 35.1 Hz, and the 24 V bank reads 2.3 V. Both frequencies are far
+        # outside any valid reading on the one such frame in 4429 logged, so
+        # they reject it without assuming a battery voltage (a 48 V
+        # installation on the same firmware would fail such a window). A
+        # frequency of exactly 0 is legitimate: no AC input at night.
+        grid_freq = values[2] / 10.0
+        out_freq = values[10] / 10.0
+        plausible = (grid_freq == 0.0 or 40.0 <= grid_freq <= 70.0) and (
+            out_freq == 0.0 or 40.0 <= out_freq <= 70.0
+        )
         load_power = values[12]
         grid_import_power = max(
             load_power + battery_charge_power - pv_power - battery_discharge_power,
@@ -236,20 +243,26 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             # has already decoded the low-byte-first word, so 0x0100 becomes 1.
             "overload_active": bool(values[15] & 0x0001),
             "status_code": values[29],
+            # Mode flags are omitted entirely on an implausible frame so the
+            # retained value survives, rather than being overwritten with a
+            # fabricated reading.
+            #
             # 4553 bit6, the mask published for output enabled, is set in
             # 872/872 logged companion frames and never once cleared: over 30
             # days of history the binary sensor never read "off". It carries no
             # information on this firmware, so derive the state from the AC
-            # output the inverter actually produces. Output is only ever below
-            # 90 V in the shifted frames excluded above.
-            "load_enabled": plausible and values[9] >= 900,
-            # AC input presence is a measured quantity on this inverter family.
-            # The 4554 "grid" masks (0x0001/0x0080) are not grid bits on this
-            # firmware: 0x0080 is never set and 0x0001 tracks inverter mode.
-            # 9678 samples over 7 days showed grid_v ~113-115 V whether the
-            # inverter was inverting or in utility bypass, so derive presence
-            # from the measured 4502 voltage instead.
-            "grid_active": plausible and values[1] >= 500,
+            # output the inverter actually produces.
+            #
+            # grid_active is likewise measured, not decoded: the 4554 "grid"
+            # masks (0x0001/0x0080) are not grid bits on this firmware, since
+            # 0x0080 is never set and 0x0001 tracks inverter mode. 9678 samples
+            # over 7 days showed grid_v ~113-115 V whether the inverter was
+            # inverting or in utility bypass.
+            **(
+                {"load_enabled": values[9] >= 900, "grid_active": values[1] >= 500}
+                if plausible
+                else {}
+            ),
             # Read-only mirrors of the inverter LCD P-program menu. The flags
             # use masks byte-swapped from the published raw-wire register map.
             "settings_flags_4535_raw": settings_flags,

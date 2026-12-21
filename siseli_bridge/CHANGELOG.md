@@ -13,11 +13,13 @@ All notable changes to this project will be documented in this file.
   history the binary sensor never read `off`, so it could not report a disabled
   output. It is now derived from the measured AC output voltage (>= 90.0 V) in
   both the count-45 main block and single-register 4510 reads.
-- The 4501 block occasionally arrives shifted, so a 24 V bank reads 0-12 V while
-  AC input reads 145-158 V and output reads 35.9 V. Every sub-90 V output sample
-  in 30 days of history was such a frame. `grid_active` and `load_enabled` now
-  ignore frames whose battery voltage is outside 12-32 V instead of reporting a
-  bogus mode from them.
+- The 4501 block occasionally arrives shifted (~1 in 4400 reads): AC input reads
+  145 V at 103.4 Hz, output reads 35.9 V at 35.1 Hz and the 24 V bank reads
+  2.3 V. `grid_active` and `load_enabled` are now omitted entirely for frames
+  carrying an out-of-band frequency (outside 40-70 Hz, with 0 meaning no AC
+  input), so the last good reading is retained instead of being overwritten
+  with a fabricated mode. A battery-voltage window would have been wrong here:
+  it would break a 48 V installation running the same firmware.
 - `load_enabled` moved to the live-telemetry availability group, since its state
   now comes from the 4501 block rather than the 4546 status block.
 
