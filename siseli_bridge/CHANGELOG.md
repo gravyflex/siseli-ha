@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.9] - 2026-12-21
+
+### Fixed
+
+- `load_enabled` was decoded from 4553 bit 6 (`0x0040`), which is set in 872/872
+  logged companion frames and was never observed clear. Over 30 days of recorded
+  history the binary sensor never read `off`, so it could not report a disabled
+  output. It is now derived from the measured AC output voltage (>= 90.0 V) in
+  both the count-45 main block and single-register 4510 reads.
+- The 4501 block occasionally arrives shifted, so a 24 V bank reads 0-12 V while
+  AC input reads 145-158 V and output reads 35.9 V. Every sub-90 V output sample
+  in 30 days of history was such a frame. `grid_active` and `load_enabled` now
+  ignore frames whose battery voltage is outside 12-32 V instead of reporting a
+  bogus mode from them.
+- `load_enabled` moved to the live-telemetry availability group, since its state
+  now comes from the 4501 block rather than the 4546 status block.
+
 ## [2.6.8] - 2026-12-21
 
 ### Fixed

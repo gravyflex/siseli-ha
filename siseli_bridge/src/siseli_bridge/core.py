@@ -181,6 +181,8 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
         state_update = {key: int(value) if multiplier == 1.0 else value}
         if key == "grid_v":
             state_update["grid_active"] = values[0] >= 500
+        elif key == "out_v":
+            state_update["load_enabled"] = values[0] >= 900
 
     # POW-HVM3.6M family: FC03, unit 5, 45 registers from 4501.
     # Register names/scales are corroborated by the PowMr Wi-Fi bridge protocol
@@ -193,6 +195,11 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
         bat_voltage = values[5] / 10.0
         battery_charge_power = bat_voltage * values[7] if values[7] > 0 else 0.0
         battery_discharge_power = bat_voltage * values[8] if values[8] > 0 else 0.0
+        # A few reads per week arrive with the whole block shifted: battery
+        # voltage reads 0-12 V on a 24 V bank while AC input reads 145-158 V.
+        # Across 30 days of recorded history every sub-90 V output sample was
+        # one of these, so mode flags derived from such a frame are noise.
+        plausible = 12.0 <= bat_voltage <= 32.0
         load_power = values[12]
         grid_import_power = max(
             load_power + battery_charge_power - pv_power - battery_discharge_power,
@@ -229,13 +236,20 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             # has already decoded the low-byte-first word, so 0x0100 becomes 1.
             "overload_active": bool(values[15] & 0x0001),
             "status_code": values[29],
+            # 4553 bit6, the mask published for output enabled, is set in
+            # 872/872 logged companion frames and never once cleared: over 30
+            # days of history the binary sensor never read "off". It carries no
+            # information on this firmware, so derive the state from the AC
+            # output the inverter actually produces. Output is only ever below
+            # 90 V in the shifted frames excluded above.
+            "load_enabled": plausible and values[9] >= 900,
             # AC input presence is a measured quantity on this inverter family.
             # The 4554 "grid" masks (0x0001/0x0080) are not grid bits on this
             # firmware: 0x0080 is never set and 0x0001 tracks inverter mode.
             # 9678 samples over 7 days showed grid_v ~113-115 V whether the
             # inverter was inverting or in utility bypass, so derive presence
             # from the measured 4502 voltage instead.
-            "grid_active": values[1] >= 500,
+            "grid_active": plausible and values[1] >= 500,
             # Read-only mirrors of the inverter LCD P-program menu. The flags
             # use masks byte-swapped from the published raw-wire register map.
             "settings_flags_4535_raw": settings_flags,
@@ -290,7 +304,6 @@ def publish_powmr_live_block(address: int, values: list[int]) -> None:
             # information. Community masks are written for the raw big-endian
             # view, so 0x0100 becomes 0x0001 here (low-byte-first words).
             "on_battery": bool(flags_4554 & 0x0001),
-            "load_enabled": bool(flags_4553 & 0x0040),
             "charger_status": {0: "Off", 1: "Idle", 2: "Active"}.get(values[9], f"Code {values[9]} (variant)"),
             "charger_status_raw": values[9],
             "status_flags_4553_raw": flags_4553,

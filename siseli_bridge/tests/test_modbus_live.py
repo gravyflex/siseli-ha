@@ -123,7 +123,6 @@ class TestModbusLive(unittest.TestCase):
             core.publish_powmr_live_block(4546, registers)
         grouped.assert_called_once_with({
             "on_battery": True,
-            "load_enabled": True,
             "charger_status": "Active",
             "charger_status_raw": 2,
             "status_flags_4553_raw": 0x0040,
@@ -152,6 +151,41 @@ class TestModbusLive(unittest.TestCase):
         self.assertEqual(state["overload_flag_raw"], 0x1)
         self.assertEqual(state["grid_v"], 115.3)
         self.assertTrue(state["grid_active"])
+        self.assertTrue(state["load_enabled"])
+
+    def test_main_block_reports_output_disabled_below_mains_threshold(self):
+        registers = [0] * 45
+        registers[1] = 1153
+        registers[5] = 265
+        registers[9] = 350  # 35.0 V output: inverter not feeding the AC bus
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4501, registers)
+        state = grouped.call_args.args[0]
+        self.assertFalse(state["load_enabled"])
+        self.assertTrue(state["grid_active"])
+
+    def test_main_block_ignores_shifted_frame_for_mode_flags(self):
+        # Observed ~4x/week: the whole block shifts, so the 24 V bank reads 2.3 V
+        # while AC input reads 145 V and output reads 35.9 V.
+        registers = [0] * 45
+        registers[1] = 1450
+        registers[5] = 23
+        registers[9] = 359
+        registers[12] = 9
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4501, registers)
+        state = grouped.call_args.args[0]
+        self.assertFalse(state["grid_active"])
+        self.assertFalse(state["load_enabled"])
+
+    def test_single_output_register_derives_load_enabled(self):
+        with mock.patch("src.siseli_bridge.core.publish_grouped_state") as grouped, \
+             mock.patch("src.siseli_bridge.core.publish_sensor_discovery"):
+            core.publish_powmr_live_block(4510, [1199])
+        state = grouped.call_args.args[0]
+        self.assertTrue(state["load_enabled"])
 
     def test_main_block_reports_grid_absent_at_night_without_ac(self):
         registers = [0] * 45
